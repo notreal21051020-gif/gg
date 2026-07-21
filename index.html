@@ -149,7 +149,10 @@
   <div id="main">
     <div id="toolbar">
       <h2 id="scene-title">Select a label to begin</h2>
-      <button class="btn" onclick="generatePath()">Find Path from Start</button>
+      <div>
+        <button class="btn" onclick="generatePath(false)">Find All Paths</button>
+        <button class="btn" onclick="generatePath(true)" style="margin-left:10px; background:var(--primary-hover);">Find Shortest Path</button>
+      </div>
     </div>
     <div id="mermaid-container">
       <div style="color:var(--text-muted); margin-top:20vh; text-align:center;">
@@ -242,15 +245,17 @@
       }
     }
 
-    async function generatePath() {
+    async function generatePath(shortest = false) {
       if (!curTargetNode) return;
       
       const container = document.getElementById('mermaid-container');
       container.innerHTML = '<div style="color:var(--text-muted); margin-top:20vh; text-align:center;">Calculating path...</div>';
 
+      const cacheKey = (shortest ? 'shortest_' : 'path_') + curTargetNode;
+
       // 1. Check Cache
       try {
-        const cachedSvg = await localforage.getItem('path_' + curTargetNode);
+        const cachedSvg = await localforage.getItem(cacheKey);
         if (cachedSvg) {
           container.innerHTML = cachedSvg;
           initPanZoom(container);
@@ -264,59 +269,98 @@
       const nodes = graphData.nodes;
       const edges = graphData.edges;
 
-      // 2. Build adjacency lists
-      const revGraph = {};
+      // Build forward graph
       const fwdGraph = {};
       edges.forEach(e => {
-        if (!revGraph[e.target]) revGraph[e.target] = [];
-        revGraph[e.target].push(e.source);
         if (!fwdGraph[e.source]) fwdGraph[e.source] = [];
         fwdGraph[e.source].push(e);
       });
 
-      // 3. BFS forward from START_NODE
-      const fwdReachable = new Set([START_NODE]);
-      const fwdQueue = [START_NODE];
-      while (fwdQueue.length > 0) {
-        const curr = fwdQueue.shift();
-        const outEdges = fwdGraph[curr] || [];
-        for (const e of outEdges) {
-          if (!fwdReachable.has(e.target)) {
-            fwdReachable.add(e.target);
-            fwdQueue.push(e.target);
-          }
-        }
-      }
+      let subgraphNodes = new Set();
+      let subgraphEdges = [];
 
-      // 4. BFS backward from target node
-      const bwdReachable = new Set([curTargetNode]);
-      const bwdQueue = [curTargetNode];
-      while (bwdQueue.length > 0) {
-        const curr = bwdQueue.shift();
-        const inNodes = revGraph[curr] || [];
-        for (const prev of inNodes) {
-          if (!bwdReachable.has(prev)) {
-            bwdReachable.add(prev);
-            bwdQueue.push(prev);
-          }
-        }
-      }
-
-      // 5. Intersect
-      const subgraphNodes = new Set([...fwdReachable].filter(x => bwdReachable.has(x)));
-
-      if (subgraphNodes.size === 0) {
-        alert("Could not connect the path from Start for this node. It may be unreachable.");
-        container.innerHTML = '';
-        return;
-      }
-
-      // 6. Gather edges
-      const subgraphEdges = [];
-      for (const e of edges) {
-        if (subgraphNodes.has(e.source) && subgraphNodes.has(e.target)) {
-          subgraphEdges.push(e);
-        }
+      if (shortest) {
+         // BFS for shortest path
+         const queue = [[START_NODE]];
+         const visited = new Set([START_NODE]);
+         let foundPath = null;
+         
+         while(queue.length > 0) {
+            const path = queue.shift();
+            const curr = path[path.length - 1];
+            
+            if (curr === curTargetNode) {
+               foundPath = path;
+               break;
+            }
+            
+            const outEdges = fwdGraph[curr] || [];
+            for (const e of outEdges) {
+               if (!visited.has(e.target)) {
+                  visited.add(e.target);
+                  queue.push([...path, e.target]);
+               }
+            }
+         }
+         
+         if (!foundPath) {
+            alert("Could not find any path to this node.");
+            container.innerHTML = '';
+            return;
+         }
+         
+         subgraphNodes = new Set(foundPath);
+         for (let i = 0; i < foundPath.length - 1; i++) {
+            const e = fwdGraph[foundPath[i]].find(edge => edge.target === foundPath[i+1]);
+            if (e) subgraphEdges.push(e);
+         }
+      } else {
+         // BFS for ALL paths (original logic)
+         const revGraph = {};
+         edges.forEach(e => {
+           if (!revGraph[e.target]) revGraph[e.target] = [];
+           revGraph[e.target].push(e.source);
+         });
+   
+         const fwdReachable = new Set([START_NODE]);
+         const fwdQueue = [START_NODE];
+         while (fwdQueue.length > 0) {
+           const curr = fwdQueue.shift();
+           const outEdges = fwdGraph[curr] || [];
+           for (const e of outEdges) {
+             if (!fwdReachable.has(e.target)) {
+               fwdReachable.add(e.target);
+               fwdQueue.push(e.target);
+             }
+           }
+         }
+   
+         const bwdReachable = new Set([curTargetNode]);
+         const bwdQueue = [curTargetNode];
+         while (bwdQueue.length > 0) {
+           const curr = bwdQueue.shift();
+           const inNodes = revGraph[curr] || [];
+           for (const prev of inNodes) {
+             if (!bwdReachable.has(prev)) {
+               bwdReachable.add(prev);
+               bwdQueue.push(prev);
+             }
+           }
+         }
+   
+         subgraphNodes = new Set([...fwdReachable].filter(x => bwdReachable.has(x)));
+   
+         if (subgraphNodes.size === 0) {
+           alert("Could not connect the path from Start for this node. It may be unreachable.");
+           container.innerHTML = '';
+           return;
+         }
+   
+         for (const e of edges) {
+           if (subgraphNodes.has(e.source) && subgraphNodes.has(e.target)) {
+             subgraphEdges.push(e);
+           }
+         }
       }
 
       // 7. Generate Mermaid
@@ -371,7 +415,7 @@
         
         // Save to cache
         try {
-          await localforage.setItem('path_' + curTargetNode, svg);
+          await localforage.setItem(cacheKey, svg);
         } catch(e) {
           console.error("Cache save failed", e);
         }
