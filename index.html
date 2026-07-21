@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Good Girl Gone Bad - True Game Pathfinder</title>
+  <style>
+    /* Premium aesthetics */
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --primary: #38bdf8;
+      --primary-hover: #0ea5e9;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --border: #334155;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: 'Inter', system-ui, sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    #sidebar {
+      width: 320px;
+      background-color: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .sidebar-header {
+      padding: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    
+    .sidebar-header h1 {
+      margin: 0 0 10px 0;
+      font-size: 1.25rem;
+      color: var(--primary);
+    }
+
+    #search-input {
+      width: 100%;
+      padding: 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+    }
+    
+    #search-input:focus { border-color: var(--primary); }
+
+    #scene-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+    }
+
+    .scene-cat {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin: 15px 0 5px 5px;
+      font-weight: bold;
+    }
+
+    .scene-item {
+      padding: 8px 12px;
+      margin-bottom: 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.2s;
+      font-size: 0.9rem;
+    }
+    
+    .scene-item:hover { background-color: rgba(56, 189, 248, 0.1); }
+
+    /* Main Content */
+    #main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    #toolbar {
+      padding: 15px 20px;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    #scene-title {
+      margin: 0;
+      font-size: 1.1rem;
+      font-weight: 600;
+    }
+
+    .btn {
+      background: var(--primary);
+      color: var(--bg);
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    
+    .btn:hover { background: var(--primary-hover); }
+
+    #mermaid-container {
+      flex: 1;
+      overflow: auto;
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      background-image: radial-gradient(#1e293b 1px, transparent 0);
+      background-size: 20px 20px;
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/localforage@1.10.0/dist/localforage.min.js"></script>
+</head>
+<body>
+  <div id="sidebar">
+    <div class="sidebar-header">
+      <h1>Good Girl Gone Bad</h1>
+      <input type="text" id="search-input" placeholder="Search labels..." />
+    </div>
+    <div id="scene-list"></div>
+  </div>
+
+  <div id="main">
+    <div id="toolbar">
+      <h2 id="scene-title">Select a label to begin</h2>
+      <button class="btn" onclick="generatePath()">Find Path from Start</button>
+    </div>
+    <div id="mermaid-container">
+      <div style="color:var(--text-muted); margin-top:20vh; text-align:center;">
+        Select a label from the sidebar, then click "Find Path from Start" to generate a flowchart.
+      </div>
+    </div>
+  </div>
+
+  <script>
+    mermaid.initialize({ 
+      startOnLoad: false, 
+      theme: 'dark',
+      maxTextSize: 9000000,
+      maxEdges: 100000,
+      flowchart: { htmlLabels: true }
+    });
+
+    let graphData = null;
+    let curTargetNode = null;
+    let mermaidCounter = 0;
+
+    const API_BASE = window.location.origin;
+
+    async function init() {
+      try {
+        const response = await fetch(`${API_BASE}/game_graph.json`);
+        graphData = await response.json();
+        buildSidebar();
+      } catch (err) {
+        console.error("Failed to load graph data", err);
+        alert("Failed to load game_graph.json. Ensure the server is running.");
+      }
+    }
+
+    // ===== UI LOGIC =====
+    function buildSidebar() {
+      const sb = document.getElementById('scene-list');
+      sb.innerHTML = '';
+
+      if (!graphData || !graphData.files) return;
+
+      const searchTerm = document.getElementById('search-input').value.toLowerCase();
+
+      for (const [fileId, labels] of Object.entries(graphData.files)) {
+        // Filter labels based on search
+        const matchedLabels = labels.filter(label => label.toLowerCase().includes(searchTerm));
+        if (matchedLabels.length === 0) continue;
+
+        const group = document.createElement('div');
+        
+        const catHeader = document.createElement('div');
+        catHeader.className = 'scene-cat';
+        catHeader.textContent = fileId.split('\\').pop(); // short name
+        group.appendChild(catHeader);
+
+        matchedLabels.forEach(label => {
+          const item = document.createElement('div');
+          item.className = 'scene-item';
+          item.textContent = label;
+          item.onclick = () => selectTargetNode(label);
+          group.appendChild(item);
+        });
+
+        sb.appendChild(group);
+      }
+    }
+
+    document.getElementById('search-input').addEventListener('input', buildSidebar);
+
+    function selectTargetNode(labelId) {
+      curTargetNode = labelId;
+      document.getElementById('scene-title').textContent = labelId;
+      document.getElementById('mermaid-container').innerHTML = '';
+    }
+
+    // ===== PATHFINDER (MERMAID GENERATION) =====
+    function initPanZoom(container) {
+      const svgElement = container.querySelector('svg');
+      if (svgElement) {
+        svgElement.style.maxWidth = 'none';
+        svgElement.style.height = '100%';
+        svgPanZoom(svgElement, {
+          zoomEnabled: true,
+          controlIconsEnabled: true,
+          fit: true,
+          center: true,
+          minZoom: 0.01,
+          maxZoom: 1000 // practically indefinite zoom
+        });
+      }
+    }
+
+    async function generatePath() {
+      if (!curTargetNode) return;
+      
+      const container = document.getElementById('mermaid-container');
+      container.innerHTML = '<div style="color:var(--text-muted); margin-top:20vh; text-align:center;">Calculating path...</div>';
+
+      // 1. Check Cache
+      try {
+        const cachedSvg = await localforage.getItem('path_' + curTargetNode);
+        if (cachedSvg) {
+          container.innerHTML = cachedSvg;
+          initPanZoom(container);
+          return;
+        }
+      } catch(e) {
+        console.error("Cache read failed", e);
+      }
+
+      const START_NODE = 'start';
+      const nodes = graphData.nodes;
+      const edges = graphData.edges;
+
+      // 2. Build adjacency lists
+      const revGraph = {};
+      const fwdGraph = {};
+      edges.forEach(e => {
+        if (!revGraph[e.target]) revGraph[e.target] = [];
+        revGraph[e.target].push(e.source);
+        if (!fwdGraph[e.source]) fwdGraph[e.source] = [];
+        fwdGraph[e.source].push(e);
+      });
+
+      // 3. BFS forward from START_NODE
+      const fwdReachable = new Set([START_NODE]);
+      const fwdQueue = [START_NODE];
+      while (fwdQueue.length > 0) {
+        const curr = fwdQueue.shift();
+        const outEdges = fwdGraph[curr] || [];
+        for (const e of outEdges) {
+          if (!fwdReachable.has(e.target)) {
+            fwdReachable.add(e.target);
+            fwdQueue.push(e.target);
+          }
+        }
+      }
+
+      // 4. BFS backward from target node
+      const bwdReachable = new Set([curTargetNode]);
+      const bwdQueue = [curTargetNode];
+      while (bwdQueue.length > 0) {
+        const curr = bwdQueue.shift();
+        const inNodes = revGraph[curr] || [];
+        for (const prev of inNodes) {
+          if (!bwdReachable.has(prev)) {
+            bwdReachable.add(prev);
+            bwdQueue.push(prev);
+          }
+        }
+      }
+
+      // 5. Intersect
+      const subgraphNodes = new Set([...fwdReachable].filter(x => bwdReachable.has(x)));
+
+      if (subgraphNodes.size === 0) {
+        alert("Could not connect the path from Start for this node. It may be unreachable.");
+        container.innerHTML = '';
+        return;
+      }
+
+      // 6. Gather edges
+      const subgraphEdges = [];
+      for (const e of edges) {
+        if (subgraphNodes.has(e.source) && subgraphNodes.has(e.target)) {
+          subgraphEdges.push(e);
+        }
+      }
+
+      // 7. Generate Mermaid
+      let mermaidCode = 'graph TD;\n';
+      
+      const sanitize = (str) => {
+        if (!str) return 'unknown';
+        return str.replace(/["\[\]]/g, "'").replace(/[<>]/g, '');
+      };
+
+      for (const n of subgraphNodes) {
+        let nodeLabel = n;
+        if (n === START_NODE) nodeLabel = "START";
+        else if (n === curTargetNode) nodeLabel = "TARGET: " + n;
+        
+        let shapeLeft = '([';
+        let shapeRight = '])';
+        if (n === START_NODE || n === curTargetNode) {
+          shapeLeft = '((';
+          shapeRight = '))';
+        }
+        mermaidCode += `  ${n}${shapeLeft}"${sanitize(nodeLabel)}"${shapeRight};\n`;
+      }
+
+      for (const e of subgraphEdges) {
+        let text = '';
+        if (e.conditions && e.conditions.length > 0) {
+          text = e.conditions.join('<br>').replace(/\"/g, "'").replace(/[\[\]]/g, "");
+          if (text === '(fallthrough)') text = '';
+        }
+        
+        if (text) {
+          mermaidCode += `  ${e.source} -->|"${sanitize(text)}"| ${e.target};\n`;
+        } else {
+          mermaidCode += `  ${e.source} --> ${e.target};\n`;
+        }
+      }
+      
+      // Styling
+      mermaidCode += `  classDef default fill:#1E293B,stroke:#38bdf8,stroke-width:2px,color:#f8fafc;\n`;
+      mermaidCode += `  classDef start fill:#22c55e,stroke:#166534,stroke-width:4px,color:#fff;\n`;
+      mermaidCode += `  classDef target fill:#ef4444,stroke:#991b1b,stroke-width:4px,color:#fff;\n`;
+      mermaidCode += `  class ${START_NODE} start;\n`;
+      mermaidCode += `  class ${curTargetNode} target;\n`;
+
+      const id = 'mermaid-chart-' + (mermaidCounter++);
+      container.innerHTML = `<div class="mermaid" id="${id}">\n${mermaidCode}\n</div>`;
+
+      try {
+        const { svg } = await mermaid.render(id + '-svg', mermaidCode);
+        container.innerHTML = svg;
+        
+        // Save to cache
+        try {
+          await localforage.setItem('path_' + curTargetNode, svg);
+        } catch(e) {
+          console.error("Cache save failed", e);
+        }
+        
+        initPanZoom(container);
+      } catch (err) {
+        console.error(err);
+        container.innerHTML = `<pre style="color:red; font-size:12px; text-align:left; overflow:auto;">${err}\n\n${mermaidCode}</pre>`;
+      }
+    }
+
+    window.onload = init;
+  </script>
+</body>
+</html>
